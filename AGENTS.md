@@ -224,7 +224,10 @@ pnpm-lock.yaml). Now uses nixpkgs' own solution to exactly that problem —
 guaranteed stable across capture runs) that MITM-recording the Maven HTTP
 traffic into a URL→hash lockfile (`modules/packages/android-deps.json`)
 avoids entirely — only immutable artifact bytes get hashed, never Gradle's
-internal cache bookkeeping.
+internal cache bookkeeping. That holds only because the build skips
+`lintVitalRelease` (`-x` in `gradleFlags`): lint fetches Google's Play SDK
+Index and maven.google.com's group/master indexes, mutable files that, while
+recorded, broke the build whenever Google updated them.
 
 `clientConfig` overrides are **free now** — no `hash` argument, no
 `lib.fakeHash` dance. Verified, not assumed: built with an overridden
@@ -831,7 +834,7 @@ only proves the derivation evaluates and compiles, not that the result
 actually works or that a config override actually reached it.
 
 Work in milestones. Each one ends with: verify (`nix build` + a runtime
-check) → commit on the `feature-logseq` branch → update memory with what
+check) → commit → update memory with what
 was learned (insights, workarounds, dead ends — not just successes) →
 re-read the whole `./logseq-flake/` directory fresh and look for duplication or
 complexity the next milestone's real requirements have made unnecessary,
