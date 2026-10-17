@@ -99,7 +99,6 @@ let
         fakeGit
         clojureWithDeps
         pnpmDepsRoot
-        pnpmDepsUi
         applyClientConfig
         ;
 
@@ -208,27 +207,19 @@ let
       # <gradleUpdateTask>` and our own buildPhase run from the actual
       # Gradle project directory.
       # pnpmConfigHook normally runs as a postConfigure hook (after this whole
-      # preConfigure, before buildPhase) — too late here, since everything
-      # else needs to be in preConfigure too (see the file header). Root's
-      # node_modules has to exist before packages/ui's own install, though:
-      # its postinstall (`parcel build --target ui`) resolves a hoisted
-      # polyfill from the root install, and fails ("process/ ... auto
-      # install is disabled") if that hasn't happened yet — reproduced by
-      # getting the ordering wrong once, fixed by calling the hook function
-      # manually in the right spot instead of letting it auto-run late.
+      # preConfigure, before buildPhase) — too late here, since the build
+      # below needs node_modules and has to be in preConfigure too (see the
+      # file header), so it's called by hand and kept from auto-running again.
       dontPnpmConfigure = true;
       preConfigure = ''
         ${setupSources {
           packageJsons = [
             "package.json"
-            "packages/ui/package.json"
           ];
         }}
 
         pnpmConfigHook
         ${applyClientConfig clientConfig}
-
-        install_pnpm_store ${pnpmDepsUi} packages/ui
 
         pnpm gulp:buildMobile
         pnpm cljs:release-mobile

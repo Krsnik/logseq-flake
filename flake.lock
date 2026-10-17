@@ -34,23 +34,6 @@
         "type": "github"
       }
     },
-    "cljs-http-missionary-src": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1732682554,
-        "narHash": "sha256-3L6R8LQxhqsm5gjGqMxUtROGg/QV1ikRFEgKYcrcKGM=",
-        "owner": "RCmerci",
-        "repo": "cljs-http-missionary",
-        "rev": "d61ce7e29186de021a2a453a8cee68efb5a88440",
-        "type": "github"
-      },
-      "original": {
-        "owner": "RCmerci",
-        "repo": "cljs-http-missionary",
-        "rev": "d61ce7e29186de021a2a453a8cee68efb5a88440",
-        "type": "github"
-      }
-    },
     "cljs-time-src": {
       "flake": false,
       "locked": {
@@ -172,16 +155,16 @@
     "logseq-src": {
       "flake": false,
       "locked": {
-        "lastModified": 1783949719,
-        "narHash": "sha256-egierIhPRm3J8NL1gAcAMvynzFTzoSzpeGN6m0aOSSI=",
+        "lastModified": 1791374756,
+        "narHash": "sha256-rsVjF5LywZoQda9w6mobfnOdbZWo56inz/27jNzUTmo=",
         "owner": "logseq",
         "repo": "logseq",
-        "rev": "26f6f7880b1ec894871a9ec2c03bb97b954b4cb0",
+        "rev": "533ac4382a7b69baa98de3a973bff90305b212dc",
         "type": "github"
       },
       "original": {
         "owner": "logseq",
-        "ref": "2.0.1",
+        "ref": "2.0.2",
         "repo": "logseq",
         "type": "github"
       }
@@ -255,7 +238,6 @@
       "inputs": {
         "clj-fractional-indexing-src": "clj-fractional-indexing-src",
         "cljc-fsrs-src": "cljc-fsrs-src",
-        "cljs-http-missionary-src": "cljs-http-missionary-src",
         "cljs-time-src": "cljs-time-src",
         "datascript-src": "datascript-src",
         "flake-parts": "flake-parts",

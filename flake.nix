@@ -16,7 +16,7 @@
     # them is overridable from the CLI (`--override-input hsx-src ...`)
     # without editing a single .nix file.
     logseq-src = {
-      url = "github:logseq/logseq/2.0.1";
+      url = "github:logseq/logseq/2.0.2";
       flake = false;
     };
     hsx-src = {
@@ -45,10 +45,6 @@
     };
     cljc-fsrs-src = {
       url = "github:open-spaced-repetition/cljc-fsrs/eeef3520df664e51c3d0ba2031ec2ba071635442";
-      flake = false;
-    };
-    cljs-http-missionary-src = {
-      url = "github:RCmerci/cljs-http-missionary/d61ce7e29186de021a2a453a8cee68efb5a88440";
       flake = false;
     };
     clj-fractional-indexing-src = {

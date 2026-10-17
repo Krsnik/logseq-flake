@@ -2,14 +2,14 @@
 
 ## Goal
 
-Package Logseq (the new DB-graph version, rev 2.0.1) for Linux with Nix at
+Package Logseq (the new DB-graph version, rev 2.0.2) for Linux with Nix at
 `./logseq-flake/`, and extend that to a fully self-hostable stack: web
 app, sync server, publish service, Android app — each with its own
 identity provider (self-hosted Keycloak) and sync/publish endpoints
 configurable at build time, so none of it is hardwired to upstream's
 Cognito pool or `logseq.io`/`logseq.com`.
 
-## Current state (2026-09-29)
+## Current state (2026-10-17)
 
 All work lives in `./logseq-flake/`, a standalone flake. Its `nixpkgs`/
 `flake-parts`/`import-tree` inputs are the tooling; the pinned Logseq source
@@ -130,16 +130,16 @@ do). Verified live: ran the binary with a throwaway data dir and fake
 Cognito env vars, curled it — `GET /` → 404, `GET /sync/x` → 401 (auth
 enforced), proving the server actually functions.
 
-Getting here needed two nixpkgs-specific fixes, both in project memory:
-`npm_config_nodedir=${nodejs}` for `better-sqlite3`'s native build, and a
-`fetchzip` splice to work around `fetchPnpmDeps` silently dropping one
-npm package (`mldoc`) from its fetched store on every attempt.
+Getting here needed `npm_config_nodedir=${nodejs}` for `better-sqlite3`'s
+native build (in project memory). Up to 2.0.1 it also needed `mldoc`
+spliced in by hand (see the publish section below for why); 2.0.2 declares
+it in `deps/db-sync/package.json`, so the splice is gone.
 
 ### Sync worker (`packages.logseq-sync-worker`)
 
 Done. Same `deps/db-sync` source tree and `package.json`/`pnpm-lock.yaml`
-as `packages.logseq-sync` (both now share `_common.nix`'s `pnpmDepsSync`/
-`mldocSrc` — one fetch covers both, since it's the same lockfile either
+as `packages.logseq-sync` (both now share `_common.nix`'s `pnpmDepsSync`
+— one fetch covers both, since it's the same lockfile either
 way), but compiles a *different* shadow-cljs build id — `db-sync` (an ESM
 Cloudflare Worker module), not `db-sync-node` — and layers three things on
 top that the Node adapter doesn't have, all hand-written source files
@@ -245,16 +245,12 @@ the whole pnpm/gulp/cljs/webpack/`cap sync` pipeline now lives in
 `preConfigure`, unlike every sibling target (which keep `preConfigure` to
 setup and put the real build in `buildPhase`) — `preConfigure` is the one
 hook point that fires on both the capture path and the real build path.
-Confirmed by reading nixpkgs' `update-deps.nix` directly. Getting this
-right needed one real iteration: putting `pnpmConfigHook` (normally a
-`postConfigure` hook, i.e. after this whole `preConfigure`) *after* the
-`packages/ui` pnpm install broke `packages/ui`'s own `postinstall` (a
-`parcel build` that resolves a hoisted polyfill from the *root* install),
-with a genuinely confusing symptom (`process/ ... auto install is
-disabled`) until traced back to hook ordering by diffing against a working
-`logseq-webapp` build log. Fixed by calling `pnpmConfigHook` manually, in
-the right spot, with `dontPnpmConfigure = true;` to stop it from also
-auto-running (redundantly) later.
+Confirmed by reading nixpkgs' `update-deps.nix` directly. For the same
+reason `pnpmConfigHook` (normally a `postConfigure` hook, too late for a
+build in `preConfigure`) is called by hand, with `dontPnpmConfigure = true;`
+to stop it from auto-running again. (Up to 2.0.1 its exact spot also
+mattered: before `packages/ui`'s own install, whose `postinstall` resolved a
+hoisted polyfill from the root install. 2.0.2 removed `packages/ui`.)
 
 Uses nixpkgs' own Gradle (`pkgs.gradle`, 8.14.4) rather than
 `android/gradlew` (the project's own wrapper pins 8.14.3) — the
@@ -344,7 +340,7 @@ Build side, as predicted: `deps/publish` has its own `package.json`/
 1.12.134. Every *other* Maven coordinate it names was already covered by root's,
 as the earlier research said.
 
-One prediction that did *not* hold: the `mldoc` splice `sync.nix` carries is
+One prediction that did *not* hold: the `mldoc` splice `sync.nix` carried (until 2.0.2) was
 not needed here, so the `fetchzip` was written, found redundant and deleted.
 Chasing why exposed a **wrong diagnosis in `sync.nix`**, since corrected there:
 `fetchPnpmDeps` never "silently dropped" mldoc. `deps/db-sync/package.json`
@@ -684,10 +680,9 @@ derivation: all four `drvPath`s were byte-identical before and after.
   `setupGitLibs`, `fakeGit`, `fetchDeps` (the fetcher-shaped Maven-FOD
   helper), `clojureDeps` (covers root **and** `deps/db-sync`'s **and**
   `deps/publish`'s Maven deps in one shared cache — see the comment there
-  before adding a new Maven FOD for anything), `pnpmDepsRoot`/`pnpmDepsUi`/
+  before adding a new Maven FOD for anything), `pnpmDepsRoot`/
   `pnpmDepsSync` (the last one shared by `sync.nix` **and**
   `sync-worker.nix` — same lockfile, two different shadow-cljs build ids),
-  `mldocSrc` (the `mldoc` splice, also shared by both sync targets),
   `mkPnpmDeps` (helper for any standalone `--ignore-workspace` pnpm
   subproject), `pnpmStoreHelper`, `setupSources` (the identical opening
   every target's `preConfigure` had), `applyClientConfig` (applies
@@ -815,7 +810,8 @@ on this configuration has no business building an Android SDK.
 
 ## Resources
 
-- Logseq source (rev 2.0.1): `./logseq`
+- Logseq source (rev 2.0.2): the `logseq-src` flake input's store path
+  (`./logseq` is a newer nightly, not the pin)
 - `./logseq-selfhost` — third-party container-image project (build
   commands and env var conventions only, no Nix; not authoritative for
   anything Nix-shaped)

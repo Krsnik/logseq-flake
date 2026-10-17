@@ -7,8 +7,7 @@ let
       stdenv,
       callPackage,
       fetchFromGitHub,
-      fetchurl,
-      ocaml-ng,
+      ocamlPackages,
       makeWrapper,
       makeDesktopItem,
       copyDesktopItems,
@@ -37,7 +36,6 @@ let
         fakeGit
         clojureWithDeps
         pnpmDepsRoot
-        pnpmDepsUi
         mkPnpmDeps
         pnpmStoreHelper
         applyClientConfig
@@ -54,34 +52,10 @@ let
       pnpmDepsStatic = mkPnpmDeps {
         pname = "logseq-static";
         subdir = "resources";
-        hash = "sha256-V3oZwNPO2eBbKgBB9T/T65qLSrJ0Z9vrqGM9YpQXxqw=";
+        hash = "sha256-kRX6VUHQDlmLdnjlNk0BcMWQLSBhYXzu2xkvr6cgbzg=";
       };
 
-      # --- OCaml toolchain for the CLI -----------------------------------------
-      #
-      # `ocamlPackages` (unqualified) is a floating alias to whatever nixpkgs
-      # calls "latest" — nixos-unstable's 2026-09 update moved that from OCaml
-      # 5.4.1 to 5.5.0, and 5.5's stricter exhaustiveness checker turns upstream's
-      # cli/lib/cli.ml (an unmodified vendored file) non-exhaustive-match warning
-      # into a hard error under dune's default profile. Pinning the numbered
-      # scope keeps the compiler version stable across nixpkgs bumps without
-      # pinning nixpkgs itself.
-      #
-      # cli/dune-project declares (lang dune 3.23), and humanize and rrbvec both
-      # require dune >= 3.23, while nixpkgs ships 3.21.1. Override the version
-      # inside the same scope rather than beside it, so melange and every
-      # library below are compiled against the same dune as the CLI itself.
-      ocamlPkgs = ocaml-ng.ocamlPackages_5_4.overrideScope (
-        _final: prev: {
-          dune_3 = prev.dune_3.overrideAttrs (_: rec {
-            version = "3.23.0";
-            src = fetchurl {
-              url = "https://github.com/ocaml/dune/releases/download/${version}/dune-${version}.tbz";
-              hash = "sha256-6SmH/+S8eVaxiyJRsPmETVXfo4cDXOYKPw/VrE4mF9Q=";
-            };
-          });
-        }
-      );
+      # --- OCaml libraries for the CLI ------------------------------------------
 
       # The CLI's dependencies that nixpkgs does not carry. Upstream reaches these
       # through opam `pin-depends` on floating `#main` branches; here each one is
@@ -95,25 +69,25 @@ let
       # Their test suites want alcotest/qcheck/bechamel, which @bundle does not.
       mkOcamlLib =
         args:
-        ocamlPkgs.buildDunePackage (
+        ocamlPackages.buildDunePackage (
           {
-            nativeBuildInputs = [ ocamlPkgs.melange ];
+            nativeBuildInputs = [ ocamlPackages.melange ];
             doCheck = false;
           }
           // args
         );
 
       melange-edn-src = fetchFromGitHub {
-        owner = "RCmerci";
+        owner = "logseq";
         repo = "melange-edn";
         rev = "3cb79f278e972388a0a2b2ea1caec7a008a0b956";
         hash = "sha256-mdkjo4csQrQw0uTYaQ2gjlGp2kHSjN3PL4ljFDDTwQ8=";
       };
       melange-transit-src = fetchFromGitHub {
-        owner = "RCmerci";
+        owner = "logseq";
         repo = "melange-transit";
-        rev = "950a5786e343f893a6e0396819383db341d5aa97";
-        hash = "sha256-n+K7XtNNjVJ5+gvt4y2yP9f5iyYldM60dT/qXyhp4Pg=";
+        rev = "38ca92e299cf34c897d9a44091fe86e55b1315ee";
+        hash = "sha256-zF5cku6WcBA/tfh0oJ1469ekyI3ObrBsGY/4b0WLXNI=";
       };
 
       melange-edn-core = mkOcamlLib {
@@ -126,21 +100,21 @@ let
         version = "0.5.0";
         src = melange-edn-src;
         propagatedBuildInputs = [
-          ocamlPkgs.melange
+          ocamlPackages.melange
           melange-edn-core
         ];
       };
       melange-transit-core = mkOcamlLib {
         pname = "melange-transit-core";
-        version = "0.1.0";
+        version = "0.1.2";
         src = melange-transit-src;
       };
       melange-transit-melange = mkOcamlLib {
         pname = "melange-transit-melange";
-        version = "0.1.0";
+        version = "0.1.2";
         src = melange-transit-src;
         propagatedBuildInputs = [
-          ocamlPkgs.melange
+          ocamlPackages.melange
           melange-transit-core
           melange-edn-melange
         ];
@@ -154,20 +128,20 @@ let
           rev = "747879af704dff4dd1897bc0f9a53a361071371c";
           hash = "sha256-NalrZxGlcMAIAjX6x7fFLJFZKEcr8E3R83iM87TfyyE=";
         };
-        propagatedBuildInputs = [ ocamlPkgs.melange ];
+        propagatedBuildInputs = [ ocamlPackages.melange ];
       };
       rrbvec = mkOcamlLib {
         pname = "rrbvec";
         version = "0-unstable-2026-06-11";
         src = fetchFromGitHub {
-          owner = "RCmerci";
+          owner = "logseq";
           repo = "rrbvec";
           rev = "dd5ce904f91d53235b5136f7a771f3f074c3971d";
           hash = "sha256-zYT7cMMWJivVSB6H/vUDnaajvUOYddh0MF2Zu/wIGq0=";
         };
         propagatedBuildInputs = [
-          ocamlPkgs.melange
-          ocamlPkgs.js_of_ocaml
+          ocamlPackages.melange
+          ocamlPackages.js_of_ocaml
         ];
       };
       melange-fetch = mkOcamlLib {
@@ -179,7 +153,7 @@ let
           rev = "0ec5e4b11cfd76171ac98661097f0bbd753e2973";
           hash = "sha256-Wls6sxDaA3hFetBN6+kVC2lp7Hpg9OGeev02eHBAIe4=";
         };
-        propagatedBuildInputs = [ ocamlPkgs.melange ];
+        propagatedBuildInputs = [ ocamlPackages.melange ];
       };
 
       # vite does the final bundling, driven by the @bundle rule in cli/dist/dune,
@@ -187,7 +161,7 @@ let
       pnpmDepsCli = mkPnpmDeps {
         pname = "logseq-cli";
         subdir = "cli";
-        hash = "sha256-fZBXOtG6b/oa9JNvj8/gY72xDzGG26O7LQmwvsWeEbs=";
+        hash = "sha256-myQWhPKYQZaVv50lcOt29ACUKbUSY8K44P+4PZ8qab4=";
       };
 
       cliBundle = stdenv.mkDerivation (finalAttrs: {
@@ -195,10 +169,10 @@ let
         inherit version src;
 
         nativeBuildInputs = [
-          ocamlPkgs.dune_3
-          ocamlPkgs.ocaml
-          ocamlPkgs.findlib
-          ocamlPkgs.melange
+          ocamlPackages.dune_3
+          ocamlPackages.ocaml
+          ocamlPackages.findlib
+          ocamlPackages.melange
           nodejs
           pnpm
           zstd
@@ -283,15 +257,10 @@ let
         ${setupSources {
           packageJsons = [
             "package.json"
-            "packages/ui/package.json"
             "resources/package.json"
           ];
         }}
         ${applyClientConfig clientConfig}
-      '';
-
-      preBuild = ''
-        install_pnpm_store ${pnpmDepsUi} packages/ui
       '';
 
       buildPhase = ''

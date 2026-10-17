@@ -1,6 +1,6 @@
 # Logseq — packaged with Nix
 
-[Logseq](https://github.com/logseq/logseq) 2.0.1 (the DB-graph version),
+[Logseq](https://github.com/logseq/logseq) 2.0.2 (the DB-graph version),
 built from source and packaged as a fully self-hostable stack: desktop client, web app, sync server, publish service and Android app.
 
 Upstream hardcodes an AWS Cognito user pool for login and Cloudflare-hosted `logseq.io`/`logseq.com` for sync and publishing.

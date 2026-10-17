@@ -1,170 +1,8 @@
---- a/packages/ui/src/amplify/core.ts
-+++ b/packages/ui/src/amplify/core.ts
-@@ -11,7 +11,11 @@
-   return translate('amplify', key, ...args)
- }
- 
-+// The device-flow sign-in in ui.tsx reads oidcIssuer/userPoolClientId off this.
-+export const authConfig: any = {}
-+
- export function init({ lang, authCognito }: any) {
-+  Object.assign(authConfig, authCognito)
-   // Load default language
-   setNSDicts('amplify', require('./lang').default)
-   if (lang) setLocale(lang)
---- a/packages/ui/src/amplify/ui.tsx
-+++ b/packages/ui/src/amplify/ui.tsx
-@@ -5,7 +5,7 @@
- import { FormHTMLAttributes, useEffect, useRef, useState } from 'react'
- import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
- import { AlertCircleIcon, Loader2Icon, LucideEye, LucideEyeClosed, LucideX } from 'lucide-react'
--import { AuthFormRootContext, t, useAuthFormState } from './core'
-+import { AuthFormRootContext, authConfig, t, useAuthFormState } from './core'
- import * as Auth from 'aws-amplify/auth'
- import { Skeleton } from '@/components/ui/skeleton'
- import * as React from 'react'
-@@ -148,10 +148,45 @@
-   return { countDownNum, startCountDown, setCountDownNum }
- }
- 
-+// Self-hosted sign-in (logseq-flake, self-hosting.patch): when
-+// authConfig.oidcIssuer is configured, LoginForm runs the OAuth 2.0 Device
-+// Authorization Grant (RFC 8628) against that OIDC provider instead of showing
-+// upstream's Cognito form. Its endpoints come from the provider's discovery
-+// document, so any provider offering the grant works with no proxy rewrites.
-+// The actual login (password, MFA, brokering, sign-up) happens on the
-+// provider's own page in a real browser, so the same code serves web, desktop
-+// and mobile with no redirect handling.
-+async function discover() {
-+  const res = await fetch(`${authConfig.oidcIssuer}/.well-known/openid-configuration`)
-+  return res.json()
-+}
-+
-+async function oauthPost(url: string, params: Record<string, string>) {
-+  const res = await fetch(url, {
-+    method: 'POST',
-+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-+    body: new URLSearchParams({ client_id: authConfig.userPoolClientId, ...params })
-+  })
-+  return { ok: res.ok, body: await res.json() }
-+}
-+
-+function jwtClaims(jwt: string) {
-+  const b64 = jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
-+  return JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64), c => c.charCodeAt(0))))
-+}
-+
- export function LoginForm() {
--  const { setErrors, setCurrentTab, onSessionCallback, userSessionRender } = useAuthFormState()
-+  const { errors, setErrors, setCurrentTab, onSessionCallback, userSessionRender } = useAuthFormState()
-   const [loading, setLoading] = useState<boolean>(false)
-   const [sessionUser, setSessionUser] = useState<any>(null)
-+  // A pending device grant, and whether the dialog has closed on it: stop
-+  // polling then, rather than for the rest of the code's lifetime.
-+  const [device, setDevice] = useState<any>(null)
-+  const cancelled = useRef(false)
-+  useEffect(() => {
-+    cancelled.current = false
-+    return () => { cancelled.current = true }
-+  }, [])
-   const loadSession = async () => {
-     try {
-       const ret = await Auth.fetchAuthSession()
-@@ -208,6 +243,91 @@
-         </Button>
-       </div>
-     )
-+  }
-+
-+  const signIn = async () => {
-+    setErrors(null)
-+    setLoading(true)
-+    try {
-+      const { device_authorization_endpoint, token_endpoint } = await discover()
-+      if (!device_authorization_endpoint) {
-+        throw new Error(`${authConfig.oidcIssuer} does not offer the OAuth device flow.`)
-+      }
-+      const { body: grant } = await oauthPost(device_authorization_endpoint, { scope: 'openid email profile offline_access' })
-+      if (!grant.device_code) throw new Error(grant.error_description || grant.error || JSON.stringify(grant))
-+      setDevice(grant)
-+      let interval = (grant.interval || 5) * 1000
-+      const deadline = Date.now() + grant.expires_in * 1000
-+      while (!cancelled.current && Date.now() < deadline) {
-+        await new Promise(resolve => setTimeout(resolve, interval))
-+        // A network error is no answer, so poll again: Android cuts the app
-+        // off while the user signs in in the browser (in production, not
-+        // one poll reached the server until the app was back in front).
-+        const { ok, body } = await oauthPost(token_endpoint, {
-+          grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
-+          device_code: grant.device_code
-+        }).catch(e => {
-+          if (e instanceof TypeError) return { ok: false, body: { error: 'authorization_pending' } }
-+          throw e
-+        })
-+        if (ok) {
-+          const claims = jwtClaims(body.id_token)
-+          // The shape login-callback (frontend/handler/user.cljs) destructures.
-+          // Unlike upstream's, it carries the refresh token itself: logged-in?
-+          // keys off it, and there is no Cognito localStorage entry to scrape
-+          // it from (auto-fill-refresh-token-from-cognito! is then a no-op).
-+          setSessionUser({
-+            username: claims['cognito:username'] || claims.preferred_username || claims.email,
-+            signInUserSession: {
-+              idToken: { jwtToken: body.id_token },
-+              accessToken: { jwtToken: body.access_token },
-+              refreshToken: { token: body.refresh_token }
-+            }
-+          })
-+          return
-+        }
-+        if (body.error === 'slow_down') interval += 5000
-+        else if (body.error !== 'authorization_pending') throw new Error(body.error_description || body.error)
-+      }
-+      if (!cancelled.current) throw new Error('Sign-in timed out, please try again.')
-+    } catch (e: any) {
-+      setErrors({ signIn: { message: e?.message ?? String(e), title: t('Bad Response.') } })
-+      console.error(e)
-+    } finally {
-+      setDevice(null)
-+      setLoading(false)
-+    }
-+  }
-+
-+  if (authConfig.oidcIssuer) {
-+    if (device) {
-+      return (
-+        <div className={'w-full flex flex-col items-center gap-4 text-center'}>
-+          <p>
-+            Open <a id={'oidc-verification'}
-+                    href={device.verification_uri_complete || device.verification_uri}
-+                    target={'_blank'} rel={'noreferrer'} className={'underline'}>
-+              {device.verification_uri}
-+            </a> to sign in{device.verification_uri_complete ? '.' : ', and enter this code:'}
-+          </p>
-+          {/* The complete link carries the code already, and providers such as
-+              Keycloak don't show it back, so it's only asked for without one. */}
-+          {!device.verification_uri_complete &&
-+            <p className={'text-2xl font-mono tracking-widest'}>{device.user_code}</p>}
-+          <Loader2Icon className={'animate-spin opacity-50'} size={16}/>
-+        </div>
-+      )
-+    }
-+
-+    return (
-+      <div className={'w-full flex flex-col gap-4'}>
-+        {errors?.signIn && <ErrorTip error={errors.signIn} removeError={() => setErrors(null)}/>}
-+        <Button id={'oidc-sign-in'} disabled={loading} className={'w-full'} onClick={signIn}>
-+          {loading && <Loader2Icon className="animate-spin mr-1" size={16}/>}
-+          {t('Sign in')}
-+        </Button>
-+      </div>
-+    )
-   }
- 
-   return (
+diff --git a/resources/index.html b/resources/index.html
+index 121218eebf..6ba59f0446 100644
 --- a/resources/index.html
 +++ b/resources/index.html
-@@ -32,6 +32,7 @@
+@@ -33,6 +33,7 @@
  <div id="root"></div>
  <script>window.__LSP__HOST__ = true</script>
  <script>window.user = null</script>
@@ -172,6 +10,8 @@
  <script src="./js/magic_portal.js"></script>
  <script defer src="./js/highlight.min.js"></script>
  <script defer src="./js/interact.min.js"></script>
+diff --git a/resources/mobile/index.html b/resources/mobile/index.html
+index 8576e18611..fd215acecd 100644
 --- a/resources/mobile/index.html
 +++ b/resources/mobile/index.html
 @@ -9,6 +9,7 @@
@@ -182,31 +22,37 @@
  <script src="./js/magic_portal.js"></script>
  <script defer src="./js/highlight.min.js"></script>
  <script defer src="./js/interact.min.js"></script>
+diff --git a/src/main/frontend/components/repo.cljs b/src/main/frontend/components/repo.cljs
+index 2742b0b1b0..309b1524ca 100644
 --- a/src/main/frontend/components/repo.cljs
 +++ b/src/main/frontend/components/repo.cljs
-@@ -58,14 +58,27 @@
+@@ -79,14 +79,29 @@
    [{:keys [url] :as graph}]
    (let [graph-name (config/db-graph-name url)
          dialog-config {:cancel-label (t :ui/cancel)
 -                       :ok-label (t :ui/confirm)}]
+-    (-> (shui/dialog-confirm!
+-         [:p.font-medium.mb-6 (t :graph/upload-local-confirm-desc graph-name)]
+-         dialog-config)
 +                       :ok-label (t :ui/confirm)}
 +        ;; logseq-flake: let the user choose, like the new-graph dialog does.
 +        ;; Upstream always took the graph's flag, and a graph without one
 +        ;; (e.g. imported) could only be uploaded encrypted.
-+        *graph-e2ee? (atom (graph-e2ee-enabled? graph))]
-     (-> (shui/dialog-confirm!
--         [:p.font-medium.-my-4 (t :graph/upload-local-confirm-desc graph-name)]
-+         [:div.flex.flex-col.gap-4
-+          [:p.font-medium.-mt-4 (t :graph/upload-local-confirm-desc graph-name)]
-+          [:div.flex.flex-row.items-center.gap-1
-+           (shui/checkbox
-+            {:id "upload-graph-e2ee"
-+             :default-checked @*graph-e2ee?
-+             :on-checked-change #(reset! *graph-e2ee? (true? %))})
-+           [:label.opacity-70.text-sm
-+            {:for "upload-graph-e2ee"}
-+            (t :graph/encrypt-data-label)]]]
-          dialog-config)
++        *graph-e2ee? (atom true)]
++    (-> (p/let [default-e2ee? (graph-e2ee-enabled? graph)]
++          (reset! *graph-e2ee? default-e2ee?)
++          (shui/dialog-confirm!
++           [:div.flex.flex-col.gap-4.mb-6
++            [:p.font-medium (t :graph/upload-local-confirm-desc graph-name)]
++            [:div.flex.flex-row.items-center.gap-1
++             (shui/checkbox
++              {:id "upload-graph-e2ee"
++               :default-checked default-e2ee?
++               :on-checked-change #(reset! *graph-e2ee? (true? %))})
++             [:label.opacity-70.text-sm
++              {:for "upload-graph-e2ee"}
++              (t :graph/encrypt-data-label)]]]
++           dialog-config))
          (p/then
           (fn []
             (p/let [_ (<ensure-current-graph-for-upload! url)
@@ -215,18 +61,150 @@
               (let [mobile? (util/mobile?)
                     hide-upload-log! (fn []
                                        (when mobile?
+diff --git a/src/main/frontend/components/user/login.cljs b/src/main/frontend/components/user/login.cljs
+index 6698203e3f..5e23f13e43 100644
 --- a/src/main/frontend/components/user/login.cljs
 +++ b/src/main/frontend/components/user/login.cljs
-@@ -32,7 +32,8 @@
-     :userPoolId config/USER-POOL-ID,
-     :userPoolClientId config/COGNITO-CLIENT-ID,
-     :identityPoolId config/IDENTITY-POOL-ID,
--    :oauthDomain config/OAUTH-DOMAIN}))
-+    :oauthDomain config/OAUTH-DOMAIN
-+    :oidcIssuer config/OIDC-ISSUER}))
+@@ -12,7 +12,8 @@
+             [frontend.state :as state]
+             [io.factorhouse.hsx.core :as hsx]
+             [logseq.shui.hooks :as hooks]
+-            [logseq.shui.ui :as shui]))
++            [logseq.shui.ui :as shui]
++            [promesa.core :as p]))
  
- (defn authenticator
-   [opts & children]
+ (defn sign-out!
+   []
+@@ -148,6 +149,109 @@
+        [:a.text-sm.opacity-60.hover:opacity-80.underline {:on-click #(set-current-tab! :reset-password)}
+         (t :encryption/forgot-password-question)]]]]))
+ 
++;; Self-hosted sign-in (logseq-flake, self-hosting.patch): with
++;; config/OIDC-ISSUER set, the login tab runs the OAuth 2.0 Device
++;; Authorization Grant (RFC 8628) against that OIDC provider instead of
++;; upstream's Cognito form. Its endpoints come from the provider's discovery
++;; document, so any provider offering the grant works with no proxy rewrites.
++;; The actual login (password, MFA, brokering, sign-up) happens on the
++;; provider's own page in a real browser, so the same code serves web, desktop
++;; and mobile with no redirect handling.
++(defn- <oauth-post
++  [url params]
++  (p/let [resp (js/fetch url (bean/->js {:method "POST"
++                                         :headers {"Content-Type" "application/x-www-form-urlencoded"}
++                                         :body (js/URLSearchParams.
++                                                (bean/->js (assoc params :client_id config/COGNITO-CLIENT-ID)))}))
++          body (.json resp)]
++    {:ok? (.-ok resp) :body (bean/->clj body :keywordize-keys true)}))
++
++(defn- <poll-device-grant
++  "Polls the token endpoint until the user has signed in; resolves the token
++  response, or nil once cancelled? (the dialog closed)."
++  [token-endpoint {:keys [device_code interval expires_in]} cancelled?]
++  (let [deadline (+ (js/Date.now) (* 1000 expires_in))]
++    (p/loop [interval (* 1000 (or interval 5))]
++      (cond
++        (cancelled?) nil
++        (> (js/Date.now) deadline) (throw (js/Error. "Sign-in timed out, please try again."))
++        :else
++        (p/let [_ (p/delay interval)
++                ;; A network error is no answer, so poll again: Android cuts
++                ;; the app off while the user signs in in the browser (in
++                ;; production, not one poll reached the server until the app
++                ;; was back in front).
++                {:keys [ok? body]} (-> (<oauth-post token-endpoint
++                                                    {:grant_type "urn:ietf:params:oauth:grant-type:device_code"
++                                                     :device_code device_code})
++                                       (p/catch (fn [e]
++                                                  (if (instance? js/TypeError e)
++                                                    {:body {:error "authorization_pending"}}
++                                                    (throw e)))))]
++          (cond
++            ok? body
++            (= "slow_down" (:error body)) (p/recur (+ interval 5000))
++            (= "authorization_pending" (:error body)) (p/recur interval)
++            :else (throw (js/Error. (or (:error_description body) (:error body))))))))))
++
++(hsx/defc oidc-login-form
++  [{:keys [set-session-user! set-error!]}]
++  (let [[loading? set-loading!] (hooks/use-state false)
++        [device set-device!] (hooks/use-state nil)
++        cancelled (hooks/use-ref false)]
++    (hooks/use-effect!
++     (fn [] #(hooks/set-ref! cancelled true))
++     [])
++    (if device
++      [:div.w-full.flex.flex-col.items-center.gap-4.text-center
++       [:p "Open "
++        [:a#oidc-verification.underline {:href (or (:verification_uri_complete device) (:verification_uri device))
++                                         :target "_blank" :rel "noreferrer"}
++         (:verification_uri device)]
++        (if (:verification_uri_complete device) " to sign in." " to sign in, and enter this code:")]
++       ;; The complete link carries the code already, and providers such as
++       ;; Keycloak don't show it back, so it's only asked for without one.
++       (when-not (:verification_uri_complete device)
++         [:p.text-2xl.font-mono.tracking-widest (:user_code device)])]
++      [:div.w-full
++       [shui/button
++        {:id "oidc-sign-in" :disabled loading? :class "w-full"
++         :on-click
++         (fn []
++           (set-error! nil)
++           (set-loading! true)
++           (-> (p/let [discovery (-> (js/fetch (str config/OIDC-ISSUER "/.well-known/openid-configuration"))
++                                     (p/then #(.json %)))
++                       {:keys [device_authorization_endpoint token_endpoint]} (bean/->clj discovery :keywordize-keys true)
++                       _ (when-not device_authorization_endpoint
++                           (throw (js/Error. (str config/OIDC-ISSUER " does not offer the OAuth device flow."))))
++                       {grant :body} (<oauth-post device_authorization_endpoint
++                                                  {:scope "openid email profile offline_access"})
++                       _ (when-not (:device_code grant)
++                           (throw (js/Error. (or (:error_description grant) (:error grant) (js/JSON.stringify (bean/->js grant))))))
++                       _ (set-device! grant)
++                       tokens (<poll-device-grant token_endpoint grant #(hooks/deref cancelled))]
++                 (when tokens
++                   (let [claims (user/parse-jwt (:id_token tokens))]
++                     ;; The shape login-callback (frontend/handler/user.cljs)
++                     ;; destructures. Unlike upstream's, it carries the refresh
++                     ;; token itself: logged-in? keys off it, and there is no
++                     ;; Cognito localStorage entry to scrape it from
++                     ;; (auto-fill-refresh-token-from-cognito! is then a no-op).
++                     (set-session-user!
++                      {:username (or (not-empty (:cognito:username claims)) (:email claims))
++                       :signInUserSession {:idToken {:jwtToken (:id_token tokens)}
++                                           :accessToken {:jwtToken (:access_token tokens)}
++                                           :refreshToken {:token (:refresh_token tokens)}}}))))
++               (p/catch (fn [e]
++                          (js/console.error e)
++                          (set-error! (or (.-message e) (str e)))))
++               (p/finally (fn []
++                            (when-not (hooks/deref cancelled)
++                              (set-device! nil)
++                              (set-loading! false))))))}
++        (t :account/sign-in)]])))
++
+ (hsx/defc signup-form
+   [{:keys [set-current-tab! set-error!]}]
+   (let [[loading? set-loading!] (hooks/use-state false)]
+@@ -320,10 +424,13 @@
+              :confirm-code [confirm-code-form {:current-tab current-tab
+                                                :set-current-tab! set-current-tab!
+                                                :set-error! set-error!}]
+-             [login-form {:set-current-tab! set-current-tab!
+-                          :set-session-user! set-session-user!
+-                          :set-error! set-error!
+-                          :on-session-callback (or on-session-callback identity)}])])]])))
++             (if config/OIDC-ISSUER
++               [oidc-login-form {:set-session-user! set-session-user!
++                                 :set-error! set-error!}]
++               [login-form {:set-current-tab! set-current-tab!
++                            :set-session-user! set-session-user!
++                            :set-error! set-error!
++                            :on-session-callback (or on-session-callback identity)}]))])]])))
+ 
+ (hsx/defc user-pane
+   [_sign-out! user]
+diff --git a/src/main/frontend/config.cljs b/src/main/frontend/config.cljs
+index b22218d95e..277701c109 100644
 --- a/src/main/frontend/config.cljs
 +++ b/src/main/frontend/config.cljs
 @@ -22,15 +22,27 @@
@@ -235,6 +213,9 @@
  
 -(def COGNITO-CLIENT-ID cognito-config/COGNITO-CLIENT-ID)
 -(def OAUTH-DOMAIN cognito-config/OAUTH-DOMAIN)
+-
+-(def API-DOMAIN "api.logseq.com")
+-(def COGNITO-IDP "https://cognito-idp.us-east-1.amazonaws.com/")
 +;; logseq-flake: every identity and endpoint value below can come from
 +;; window.LOGSEQ_CONFIG, set by js/logseq-config.js before this bundle loads.
 +;; The Nix build bakes that file; a web server may serve its own instead, so
@@ -249,9 +230,7 @@
 +;; The OIDC provider sign-in and token refresh use instead of Cognito, when
 +;; set; its endpoints come from its discovery document.
 +(def OIDC-ISSUER (runtime-config "oidcIssuer" nil))
- 
--(def API-DOMAIN "api.logseq.com")
--(def COGNITO-IDP "https://cognito-idp.us-east-1.amazonaws.com/")
++
 +(def API-DOMAIN (runtime-config "apiDomain" "api.logseq.com"))
 +(def COGNITO-IDP (runtime-config "cognitoIdp" "https://cognito-idp.us-east-1.amazonaws.com/"))
  (def REGION "us-east-1")
@@ -286,9 +265,11 @@
  
  (defn db-sync-http-base
    "Return the HTTP base URL for sync. Uses custom server when configured, otherwise the default."
+diff --git a/src/main/frontend/handler/db_based/sync.cljs b/src/main/frontend/handler/db_based/sync.cljs
+index 131daba7ab..4c12a32b7b 100644
 --- a/src/main/frontend/handler/db_based/sync.cljs
 +++ b/src/main/frontend/handler/db_based/sync.cljs
-@@ -419,13 +419,15 @@
+@@ -438,13 +438,15 @@
                            :graph-uuid graph-uuid}))))
  
  (defn <rtc-upload-graph!
@@ -306,9 +287,11 @@
                    _ (<get-remote-graphs)
                    _ (state/set-state! :rtc/uploading? false)
                    _ (<rtc-start! repo)]
+diff --git a/src/main/frontend/handler/user.cljs b/src/main/frontend/handler/user.cljs
+index af321e9063..1f091742fd 100644
 --- a/src/main/frontend/handler/user.cljs
 +++ b/src/main/frontend/handler/user.cljs
-@@ -41,7 +41,11 @@
+@@ -38,7 +38,11 @@
            (#(base64/decodeString % true))
            js/JSON.parse
            (js->clj :keywordize-keys true)
@@ -321,7 +304,7 @@
  
  (defn- parse-jwt-safe
    [jwt]
-@@ -167,6 +171,22 @@
+@@ -164,6 +168,22 @@
       (set-token-to-localstorage! "" "" ""))
     (persist-auth-file!)))
  
@@ -332,7 +315,7 @@
 +  it (sync-app-state passes that key through), so discovery runs once."
 +  []
 +  (go
-+    (or (:auth/oauth-token-url @state/state)
++    (or (state/get-state :auth/oauth-token-url)
 +        (when-let [url (if config/OIDC-ISSUER
 +                         (-> (<! (http/get (str config/OIDC-ISSUER "/.well-known/openid-configuration")
 +                                           {:with-credentials? false}))
@@ -344,7 +327,7 @@
  (defn- set-tokens!
    ([id-token access-token]
     (state/set-auth-id-token id-token)
-@@ -181,16 +201,23 @@
+@@ -178,16 +198,23 @@
     (state/set-auth-refresh-token refresh-token)
     (set-token-to-localstorage! id-token access-token refresh-token)
     (persist-auth-file!)
@@ -352,7 +335,7 @@
 +   ;; db worker has it before its first refresh rather than after ours.
 +   (<token-url)
     (some->> (parse-jwt (state/get-auth-id-token))
-             (reset! flows/*current-login-user))))
+             (state/set-state! :auth/current-login-user))))
  
  (defn- <refresh-tokens
    "return refreshed id-token, access-token"
@@ -372,7 +355,7 @@
  
  (defn <refresh-id-token&access-token
    "Refresh id-token and access-token"
-@@ -227,7 +254,12 @@
+@@ -224,7 +251,12 @@
  
            :else                         ; ok
            (when (and (:id_token (:body resp)) (:access_token (:body resp)))
@@ -386,9 +369,23 @@
  
  (defn restore-tokens-from-localstorage
    "Refresh id-token&access-token, pull latest repos, returns nil when tokens are not available."
---- a/src/main/frontend/worker/db_core.cljs
-+++ b/src/main/frontend/worker/db_core.cljs
-@@ -776,8 +776,8 @@
+@@ -340,7 +372,10 @@
+   (let [id-token (state/get-auth-id-token)]
+     (if (or (nil? id-token)
+             (-> id-token parse-jwt almost-expired-or-expired?))
+-      (p/let [_ (<refresh-id-token&access-token)]
++      ;; logseq-flake: <refresh-id-token&access-token is a core.async channel,
++      ;; which p/let doesn't wait for: requests went out with the old token
++      ;; and the expiry check below ran before the refresh had finished.
++      (p/let [_ (p/create (fn [resolve _] (async/take! (<refresh-id-token&access-token) resolve)))]
+         (prn (str "refresh tokens... " (tc/to-string (t/now))))
+         (when (or (nil? (state/get-auth-id-token))
+                   (-> (state/get-auth-id-token) parse-jwt expired?))
+diff --git a/src/main/frontend/worker/handler/sync.cljs b/src/main/frontend/worker/handler/sync.cljs
+index ed01527359..ba96f9fa30 100644
+--- a/src/main/frontend/worker/handler/sync.cljs
++++ b/src/main/frontend/worker/handler/sync.cljs
+@@ -54,8 +54,8 @@
    (db-sync/list-remote-graphs!))
  
  (def-thread-api :thread-api/db-sync-upload-graph
@@ -399,9 +396,11 @@
  
  (def-thread-api :thread-api/db-sync-create-remote-graph
    [repo graph-e2ee? graph-ready-for-use?]
+diff --git a/src/main/frontend/worker/pipeline.cljs b/src/main/frontend/worker/pipeline.cljs
+index 6c44f2fae2..948d89fdbd 100644
 --- a/src/main/frontend/worker/pipeline.cljs
 +++ b/src/main/frontend/worker/pipeline.cljs
-@@ -398,7 +398,8 @@
+@@ -426,7 +426,8 @@
  (defn- gen-created-by-block
    [decoded-id-token]
    (let [user-uuid (:sub decoded-id-token)
@@ -411,9 +410,11 @@
          email (:email decoded-id-token)
          now (common-util/time-ms)]
      {:block/uuid (uuid user-uuid)
+diff --git a/src/main/frontend/worker/sync.cljs b/src/main/frontend/worker/sync.cljs
+index ccc44cf42b..73b52dad8d 100644
 --- a/src/main/frontend/worker/sync.cljs
 +++ b/src/main/frontend/worker/sync.cljs
-@@ -443,8 +443,8 @@
+@@ -473,8 +473,8 @@
    (sync-apply/rehydrate-large-titles-from-db! repo graph-id))
  
  (defn upload-graph!
@@ -424,6 +425,8 @@
  
  (defn create-remote-graph!
    [repo opts]
+diff --git a/src/main/frontend/worker/sync/auth.cljs b/src/main/frontend/worker/sync/auth.cljs
+index 2f5b0a0570..139b4e4935 100644
 --- a/src/main/frontend/worker/sync/auth.cljs
 +++ b/src/main/frontend/worker/sync/auth.cljs
 @@ -38,9 +38,11 @@
@@ -441,9 +444,11 @@
  
  (defn <refresh-id&access-token
    []
+diff --git a/src/main/frontend/worker/sync/upload.cljs b/src/main/frontend/worker/sync/upload.cljs
+index 365c96affa..fbc5a4a6a7 100644
 --- a/src/main/frontend/worker/sync/upload.cljs
 +++ b/src/main/frontend/worker/sync/upload.cljs
-@@ -348,7 +348,7 @@
+@@ -350,7 +350,7 @@
                                               :graph-ready-for-use? graph-ready-for-use?})))))))
  
  (defn upload-graph!
@@ -452,7 +457,7 @@
    (let [base (http-base-url)
          update-progress (fn [payload]
                            (worker-util/post-message :rtc-log
-@@ -358,7 +358,11 @@
+@@ -360,7 +360,11 @@
        (p/rejected (ex-info "db-sync missing base"
                             {:repo repo :base base}))
        (if-let [source-conn (worker-state/get-datascript-conn repo)]

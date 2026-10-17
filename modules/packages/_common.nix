@@ -3,7 +3,6 @@
   lib,
   stdenvNoCC,
   fetchPnpmDeps,
-  fetchzip,
   clojure,
   writeShellScriptBin,
   writeText,
@@ -14,7 +13,7 @@
 }:
 
 let
-  version = "2.0.1";
+  version = "2.0.2";
   rev = version;
 
   pnpm = pnpm_10;
@@ -58,10 +57,6 @@ let
     {
       input = inputs.cljc-fsrs-src;
       libpath = "io.github.open-spaced-repetition/cljc-fsrs";
-    }
-    {
-      input = inputs.cljs-http-missionary-src;
-      libpath = "io.github.rcmerci/cljs-http-missionary";
     }
     {
       input = inputs.clj-fractional-indexing-src;
@@ -108,7 +103,7 @@ let
 
   clojureDeps = fetchDeps {
     name = "logseq-${version}-clojure-deps";
-    hash = "sha256-rmYvIlJJUAVOdQno5mBvDhL6gEMiIxSTVUJM6FIFEa8=";
+    hash = "sha256-Jg+CoyWGOev/b43xEk9hvhLmSGaqjgeO7FJ9ad0TCfs=";
     inherit src;
 
     nativeBuildInputs = [
@@ -142,16 +137,7 @@ let
     pname = "logseq";
     inherit src pnpm;
     fetcherVersion = 4;
-    hash = "sha256-4mcO6dm9H3pPryLqnw7K+zyVv86HGL+a2hnZNMwBxPo=";
-  };
-
-  # UI package pnpm deps (packages/ui) — needed by gulp:build, so every target that runs it (desktop, web app) needs this too.
-  pnpmDepsUi = fetchPnpmDeps {
-    pname = "logseq-ui";
-    inherit src pnpm;
-    fetcherVersion = 4;
-    prePnpmInstall = "cd packages/ui";
-    hash = "sha256-QDu6pz9/gGMo4eptxp9O0LCNQjxlWnNEvaJnvMb+HAE=";
+    hash = "sha256-W0VpA+Q2RpN3jEyq8JEhGhZOVEXmnNRABkXqZasjxnc=";
   };
 
   # deps/db-sync's pnpm deps — shared by both its build targets (sync.nix's
@@ -161,17 +147,7 @@ let
   pnpmDepsSync = mkPnpmDeps {
     pname = "logseq-sync";
     subdir = "deps/db-sync";
-    hash = "sha256-tyufXJGTP8n3NaaiVBSeNZOyZLeyuiIqSTUBRonthxA=";
-  };
-
-  # An undeclared dependency of deps/db-sync, spliced in by hand — needed by
-  # both of deps/db-sync's build targets for the same reason (see sync.nix's
-  # original comment on this, kept there rather than duplicated here):
-  # logseq/outliner is a :local/root dep whose cljs reaches the ["mldoc"]
-  # require, but deps/db-sync/package.json never declares mldoc itself.
-  mldocSrc = fetchzip {
-    url = "https://registry.npmjs.org/mldoc/-/mldoc-1.5.9.tgz";
-    hash = "sha256-KOR8ayGXLCbYvmiRucHTleUvia6GXVa9f921AQwd8Ug=";
+    hash = "sha256-XUbWCj1SOtWw3Og/0eqOG82Xlj8j98oVKT19x7DbhV0=";
   };
 
   # Upstream's values for everything `clientConfig` can override. The app
@@ -295,9 +271,7 @@ in
     clojureDeps
     clojureWithDeps
     pnpmDepsRoot
-    pnpmDepsUi
     pnpmDepsSync
-    mldocSrc
     mkPnpmDeps
     defaultClientConfig
     applyClientConfig

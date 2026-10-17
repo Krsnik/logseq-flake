@@ -26,7 +26,6 @@ let
         fakeGit
         clojureWithDeps
         pnpmDepsRoot
-        pnpmDepsUi
         ;
     in
     stdenvNoCC.mkDerivation (finalAttrs: {
@@ -56,14 +55,9 @@ let
         ${setupSources {
           packageJsons = [
             "package.json"
-            "packages/ui/package.json"
           ];
         }}
         ${common.applyClientConfig clientConfig}
-      '';
-
-      preBuild = ''
-        install_pnpm_store ${pnpmDepsUi} packages/ui
       '';
 
       buildPhase = ''

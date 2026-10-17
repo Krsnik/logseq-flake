@@ -3,7 +3,7 @@
 # sync.nix's plain-Node adapter.
 #
 # Same source tree, same package.json/pnpm-lock.yaml as sync.nix (shared via
-# _common.nix's pnpmDepsSync/mldocSrc) — this compiles a different shadow-cljs
+# _common.nix's pnpmDepsSync) — this compiles a different shadow-cljs
 # build id (`db-sync`, not `db-sync-node`) and layers three things on top that
 # the Node adapter doesn't have, all hand-written source files upstream ships
 # beside the compiled output (deps/db-sync/worker/entry.mjs and siblings):
@@ -54,7 +54,6 @@ let
         fakeGit
         clojureWithDeps
         pnpmDepsSync
-        mldocSrc
         ;
     in
     stdenv.mkDerivation (finalAttrs: {
@@ -183,10 +182,6 @@ let
         export npm_config_nodedir=${nodejs}
         install_pnpm_store ${pnpmDepsSync} deps/db-sync --ignore-workspace
 
-        mkdir -p deps/db-sync/node_modules/.pnpm/mldoc@1.5.9/node_modules
-        cp -r ${mldocSrc} deps/db-sync/node_modules/.pnpm/mldoc@1.5.9/node_modules/mldoc
-        chmod -R u+w deps/db-sync/node_modules/.pnpm/mldoc@1.5.9/node_modules/mldoc
-        ln -sfn .pnpm/mldoc@1.5.9/node_modules/mldoc deps/db-sync/node_modules/mldoc
 
         (cd deps/db-sync && clojure -M:cljs release db-sync)
         # Encapsulates: db-sync-api-docs release, node worker/dist/api-docs-spec.js

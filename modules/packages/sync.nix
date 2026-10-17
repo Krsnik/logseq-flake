@@ -34,7 +34,6 @@ let
         fakeGit
         clojureWithDeps
         pnpmDepsSync
-        mldocSrc
         ;
     in
     stdenv.mkDerivation (finalAttrs: {
@@ -74,10 +73,6 @@ let
         export npm_config_nodedir=${nodejs}
         install_pnpm_store ${pnpmDepsSync} deps/db-sync --ignore-workspace
 
-        mkdir -p deps/db-sync/node_modules/.pnpm/mldoc@1.5.9/node_modules
-        cp -r ${mldocSrc} deps/db-sync/node_modules/.pnpm/mldoc@1.5.9/node_modules/mldoc
-        chmod -R u+w deps/db-sync/node_modules/.pnpm/mldoc@1.5.9/node_modules/mldoc
-        ln -sfn .pnpm/mldoc@1.5.9/node_modules/mldoc deps/db-sync/node_modules/mldoc
 
         (cd deps/db-sync && clojure -M:cljs release db-sync-node)
 

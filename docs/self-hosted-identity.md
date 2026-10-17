@@ -2,8 +2,8 @@
 
 Status as of 2026-09-28: **done for the web app and proven end to end; built
 the same way for desktop and Android, but not runtime-verified there.** File
-references are to the pinned 2.0.1 source (the `logseq-src` flake input), not
-to `../logseq`, which is a newer nightly with a rewritten login component.
+references are to the pinned 2.0.2 source (the `logseq-src` flake input), not
+to `../logseq`, which is a newer nightly.
 
 | Piece | State | Evidence |
 | - | - | - |
@@ -28,19 +28,19 @@ bundle loads. Every endpoint comes from the provider's standard discovery
 document, `<issuer>/.well-known/openid-configuration`, so nothing has to be
 rewritten or proxied in front of it.
 
-**Sign-in.** All Cognito coupling in the login UI sits behind `window.LSAuth`
-(`packages/ui/src/amplify/`), whose only consumer is
-`src/main/frontend/components/user/login.cljs`; that now passes `oidcIssuer`
-through. `LoginForm` becomes an OAuth 2.0 Device Authorization Grant (RFC 8628):
+**Sign-in.** Upstream's login UI is `src/main/frontend/components/user/login.cljs`
+(Amplify's `Auth` API; in 2.0.1 it lived in `packages/ui/src/amplify/`, which
+2.0.2 removed). With an `oidcIssuer` the patch swaps its `login-form` for
+`oidc-login-form`, an OAuth 2.0 Device Authorization Grant (RFC 8628):
 
 1. Read `device_authorization_endpoint` and `token_endpoint` from discovery.
-2. POST the device endpoint (`client_id`, `scope=openid email profile`).
+2. POST the device endpoint (`client_id`, `scope=openid email profile offline_access`).
 3. Show a link to `verification_uri_complete`, which the user opens in any
    browser; it carries the code, which Keycloak does not display, so the
    `user_code` is only shown when a provider sends no complete link. Password, MFA, brokering and sign-up all happen there.
 4. Poll the token endpoint with the device-code grant, honouring `interval`
    and `slow_down`, and stop if the dialog closes.
-5. Hand the tokens to `userSessionRender` in the shape `login-callback`
+5. Hand the tokens to the authenticator in the shape `login-callback`
    (`src/main/frontend/handler/user.cljs`) destructures. Unlike upstream's, the
    session carries the refresh token itself: `logged-in?` keys off it, and there
    is no Cognito localStorage entry for `auto-fill-refresh-token-from-cognito!`
@@ -54,6 +54,11 @@ hardcoded (`https://<oauthDomain>/oauth2/token`):
   discovery, or Cognito's URL when no issuer is configured) and cache it in
   `:auth/oauth-token-url`. It warms that cache whenever a full token set
   arrives (sign-in, or a restore at startup), not just on the first refresh.
+  It also fixes an upstream 2.0.2 regression in `<ensure-id&access-token!`:
+  it `p/let`-awaited the refresh's core.async channel, which promesa doesn't
+  wait for, so requests went out with the old token. With Cognito's 1-hour
+  tokens that rarely bites; with Keycloak's 5-minute ones it fails every
+  request after an idle spell.
 - The db worker (`oauth-token-url` in `worker/sync/auth.cljs`), for its
   websocket token. It already preferred `:auth/oauth-token-url`, which the main
   thread's `sync-app-state` passes through. The patch removes its fallback of
@@ -111,9 +116,9 @@ answers `POST /file-sync/user_info` with `{"UserGroups":["rtc_2025_07_10"]}`.
 
 ## `user_info`: why the stub, and the proof
 
-`:user/fetch-info-and-graphs` (`src/main/frontend/handler/events/ui.cljs:446`)
+`:user/fetch-info-and-graphs` (`src/main/frontend/handler/events/ui.cljs:500`)
 does nothing unless `<user-info` returns a map, and reads only `:UserGroups`.
-`rtc_2025_07_10` satisfies `rtc-group?` (`handler/user.cljs:359`) even when no
+`rtc_2025_07_10` satisfies `rtc-group?` (`handler/user.cljs:389`) even when no
 `sync-server-url` is set in localStorage, which is the case for a preconfigured
 build. The stub is static and the same for everyone because it grants nothing:
 the sync server does its own auth.
@@ -138,8 +143,9 @@ Run both ways on 2026-09-28, same VM as `checks.login`:
   token has expired, which `checks.login` never waits for. The change there is
   a one-line narrowing (drop the Cognito guess), read against the source.
 - **`logseq login` (the CLI).** It is auth-code + PKCE against
-  `https://<OAUTH-DOMAIN>/oauth2/authorize` with its own
-  `CLI-COGNITO-CLIENT-ID` (`src/main/logseq/cli/auth.cljs`); not patched.
+  `https://<oauthDomain>/oauth2/authorize` with its own
+  client id (`cli/lib/auth_state.ml`); only those literals are substituted
+  (`applyCliConfig`), the Cognito endpoint layout is not.
   Since the desktop app writes its tokens to the `~/logseq/auth.json` the CLI
   reads, don't use the CLI with a self-hosted-IdP build: it would try to
   refresh them at Cognito.
