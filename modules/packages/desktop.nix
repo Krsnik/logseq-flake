@@ -14,7 +14,7 @@ let
       pnpmConfigHook,
       nodejs,
       git,
-      electron_42,
+      electron,
       sqlite,
       python3,
       pkg-config,
@@ -45,7 +45,6 @@ let
 
       # The bundled OCaml CLI still substitutes literals, so it needs every key.
       cfg = defaultClientConfig // clientConfig;
-      electron = electron_42;
 
       # Static (electron app) pnpm deps — resources/ is the standalone electron
       # app, not a root workspace member.
